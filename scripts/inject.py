@@ -44,6 +44,8 @@ _tpl("`2026-${pad(M)}-01`", "`${monthYear(currentMonth)}-${pad(M)}-01`", 2)
 _tpl("d.replace('2026/', '')", "d.replace(/^\\d{4}\\//, '')", 1)
 _tpl('<div class="section-sub">2026年6月 · 渠道人员', '<div class="section-sub"><span id="personalMonthLabel">' + d[MONTHS[-1]]['label'] + '</span> · 渠道人员', 1)
 _tpl("'overviewMonthLabel',", "'overviewMonthLabel','personalMonthLabel',", 2)
+# 数据对比 / 投放策略按产品加总，「全部产品（合计）」是合计行，不能再当产品加一遍（否则总数翻倍）
+_tpl("for (const name in dd) {\n      (dd[name] || []).forEach(([d, n, c]) => rows.push(", "for (const name in dd) {\n      if (name === '全部产品（合计）') continue;\n      (dd[name] || []).forEach(([d, n, c]) => rows.push(", 1)
 report.append('年份按各月 label 取：' + ' / '.join(d[m]['label'] for m in MONTHS))
 
 # ── 1) monthConfigs 整体替换 ─────────────────────────────
