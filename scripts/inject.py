@@ -22,6 +22,30 @@ d = json.load(io.open(DATA, encoding='utf-8'))
 orig_len = len(h)
 report = []
 
+# ── 0) 年份一律从各月 label（如「2027年1月」）取，不写死 —— 跨年后排序 / 日期 / 下拉才不会错 ──
+def _ym(m):
+    mo = re.match(r'(\d{4})年(\d{1,2})月$', str(d[m].get('label', '')))
+    if not mo or mo.group(2) + '月' != m: die('月份「%s」的 label 不对：%r（要写成 2027年1月 这种）' % (m, d[m].get('label')))
+    return int(mo.group(1)), int(mo.group(2))
+MONTHS = sorted(d.keys(), key=_ym)   # 旧 → 新
+
+def _tpl(a, b, n):
+    """改模板里写死年份的地方；次数对不上就停，不静默漏改。"""
+    global h
+    c = h.count(a)
+    if c != n: die('跨年替换：模板里「%s」应有 %d 处，实际 %d 处' % (a, n, c))
+    h = h.replace(a, b)
+_tpl("date:'2026-'+d,", "date:monthYear(m)+'-'+d,", 1)
+_tpl("const f='2026-'+d;", "const f=monthYear(currentMonth)+'-'+d;", 1)
+_tpl("const A = M>1 ? M-1 : M;", "const A = M>1 ? M-1 : 12, YB = monthYear(currentMonth), YA = M>1 ? YB : YB-1;", 1)
+_tpl("`2026-${pad(A)}-", "`${YA}-${pad(A)}-", 2)
+_tpl("`2026-${pad(M)}-01`;\n  document.getElementById('cmpBEnd').value   = `2026-${pad(M)}-15`", "`${YB}-${pad(M)}-01`;\n  document.getElementById('cmpBEnd').value   = `${YB}-${pad(M)}-15`", 1)
+_tpl("`2026-${pad(M)}-01`", "`${monthYear(currentMonth)}-${pad(M)}-01`", 2)
+_tpl("d.replace('2026/', '')", "d.replace(/^\\d{4}\\//, '')", 1)
+_tpl('<div class="section-sub">2026年6月 · 渠道人员', '<div class="section-sub"><span id="personalMonthLabel">' + d[MONTHS[-1]]['label'] + '</span> · 渠道人员', 1)
+_tpl("'overviewMonthLabel',", "'overviewMonthLabel','personalMonthLabel',", 2)
+report.append('年份按各月 label 取：' + ' / '.join(d[m]['label'] for m in MONTHS))
+
 # ── 1) monthConfigs 整体替换 ─────────────────────────────
 i = h.find('const monthConfigs')
 if i < 0: die('找不到 const monthConfigs')
@@ -35,11 +59,12 @@ for m, cfg in d.items():
         'products': cfg['products'], 'dailyData': cfg['dailyData'],
         'orders': cfg.get('orders', []), 'personalData': cfg['personalData'],
     }
-h = h[:i] + 'const monthConfigs = ' + json.dumps(mc, ensure_ascii=False, separators=(',', ':')) + ';' + h[j:]
+h = h[:i] + 'const monthConfigs = ' + json.dumps(mc, ensure_ascii=False, separators=(',', ':')) + ';\n' \
+    + "function monthYear(m){return +String(monthConfigs[m].label).slice(0,4);}" + h[j:]
 report.append('monthConfigs → ' + ' / '.join(mc.keys()))
 
 # ── 2) orders / ordersJun / ordersJul 换成逸品订单 ────────
-DEFAULT_MONTH = sorted(d.keys(), key=lambda k: int(k.replace('月', '')), reverse=True)[0]
+DEFAULT_MONTH = MONTHS[-1]
 for name in ('const orders =', 'const ordersJun =', 'const ordersJul ='):
     p = h.find(name)
     if p < 0: continue
@@ -53,15 +78,15 @@ report.append('orders → %s 月 %d 行；ordersJun/ordersJul 置空' % (DEFAULT
 opts = re.findall(r'<option value="\d+月"[^>]*>[^<]*</option>', h)
 if opts:
     first = h.find(opts[0]); last = h.find(opts[-1]) + len(opts[-1])
-    months = sorted(d.keys(), key=lambda k: int(k.replace('月', '')), reverse=True)
-    new = ''.join('<option value="%s">2026年%s</option>' % (m, m) for m in months)
+    months = MONTHS[::-1]
+    new = ''.join('<option value="%s">%s</option>' % (m, d[m]['label']) for m in months)
     h = h[:first] + new + h[last:]
     report.append('月份下拉 %d → %s' % (len(opts), ','.join(months)))
 
 # ── 4) 品牌文案（长的先替，避免「悦达」先命中把「悦 达」漏掉）──
 for a, b in [('北斗-悦达', '逸品'), ('北斗 · 悦达', '逸品'), ('悦 达', '逸 品'), ('北 斗', '逸 品'),
              ('派驻公司：悦达', '派驻公司：逸品'), ('悦达', '逸品'), ('北斗', '逸品'),
-             ('2026 · 马奎斯', '2026 · 祁坤'), ('第一对接人：马奎斯', '第一对接人：祁坤')]:
+             ('2026 · 马奎斯', '%d · 祁坤' % _ym(MONTHS[-1])[0]), ('第一对接人：马奎斯', '第一对接人：祁坤')]:
     n = h.count(a)
     if n: h = h.replace(a, b); report.append('文案 %s→%s ×%d' % (a, b, n))
 
@@ -86,7 +111,7 @@ _fix = ("\n<script>\n/* 逸品数据注入：产品充值 / 商务收款两张�
         "set('ovRechargeTotal', e.recharge>=1e6?M2(e.recharge):NUM(e.recharge));\n"
         "set('ovRechargeDesc','BI 充值合计 · 未设月度目标');\n"
         "set('ovCollectTotal', M2(e.biz));\n"
-        "set('ovCollectDesc','目标'+M2(e.bizTarget)+' · 达成'+(e.biz/e.bizTarget*100).toFixed(1)+'%');}\n"
+        "set('ovCollectDesc',e.bizTarget?'目标'+M2(e.bizTarget)+' · 达成'+(e.biz/e.bizTarget*100).toFixed(1)+'%':'未设月度目标');}\n"
         "function burst(){[60,250,600,1200].forEach(function(t){setTimeout(fix,t);});}\n"
         "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',burst);else burst();\n"
         "document.addEventListener('change',burst,true);document.addEventListener('click',burst,true);\n"
@@ -120,18 +145,16 @@ if '</body>' in h:
 def _bounds(dd):
     ds = []
     for m, cfg in dd.items():
-        mm = m.replace('月', '').zfill(2)
         for arr in (cfg.get('dailyData') or {}).values():
             for r in arr:
-                ds.append('2026-' + str(r[0]))
+                ds.append('%d-%s' % (_ym(m)[0], r[0]))
     return (min(ds), max(ds)) if ds else (None, None)
 
 lo, hi = _bounds(d)
 if lo and hi:
-    months = sorted(d.keys(), key=lambda k: int(k.replace('月', '')))
+    months = MONTHS
     def _mrange(m):
-        mm = m.replace('月', '').zfill(2)
-        got = sorted('2026-' + str(r[0]) for arr in (d[m].get('dailyData') or {}).values() for r in arr)
+        got = sorted('%d-%s' % (_ym(m)[0], r[0]) for arr in (d[m].get('dailyData') or {}).values() for r in arr)
         return got[0], got[-1]
     aS, aE = _mrange(months[0])
     bS, bE = _mrange(months[-1]) if len(months) > 1 else (aS, aE)
@@ -308,7 +331,7 @@ _ls = """<script>
 #     侧栏「更新时间」和「每日明细」产品下拉走旧月，概览 KPI 却走新月。
 #     用户手点一下月份下拉就全对 —— 这里就是在加载后替他点这一下。
 #     只跑到 currentMonth 对齐为止，对齐后立即停，不干扰用户后续自己切月。
-_NEWEST = sorted(d.keys(), key=lambda k: int(k.replace('月', '')), reverse=True)[0]
+_NEWEST = MONTHS[-1]
 _sm = ("\n<script>\n/* 冷启动月份同步：把 currentMonth 对齐到下拉选中的最新月 */\n"
        "(function(){var WANT=" + json.dumps(_NEWEST, ensure_ascii=False) + ";var n=0,done=false;\n"
        "function cur(){try{return currentMonth;}catch(e){return null;}}\n"
